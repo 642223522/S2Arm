@@ -104,7 +104,9 @@ while read -r aid aname; do
 done < "$BOTW_WORK/assets.txt"
 cat "$BOTW_WORK/dl/base.nsp.part-"* > "$BOTW_WORK/game/base.nsp"
 rm -f "$BOTW_WORK/dl/base.nsp.part-"*
-mv "$BOTW_WORK/dl/update.nsz" "$BOTW_WORK/dl/dlc1.nsp" "$BOTW_WORK/dl/dlc2.nsp" "$BOTW_WORK/game/"
+cat "$BOTW_WORK/dl/dlc1.nsp.part-"* > "$BOTW_WORK/game/dlc1.nsp"
+rm -f "$BOTW_WORK/dl/dlc1.nsp.part-"*
+mv "$BOTW_WORK/dl/update.nsz" "$BOTW_WORK/dl/dlc2.nsp" "$BOTW_WORK/game/"
 mkdir -p "$BOTW_WORK/cheats"
 mv "$BOTW_WORK/dl/DE0B6AC4EFC1DDA7.txt" "$BOTW_WORK/cheats/"
 ls -la "$BOTW_WORK/cheats"
