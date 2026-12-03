@@ -440,7 +440,11 @@ find "$BOTW_WORK/out" -maxdepth 1 -name '*.ipa' -exec cp {} "$D/" \; 2>/dev/null
 [ -n "$(ls "$D"/*.ipa 2>/dev/null)" ] || { echo "FATAL: no IPA at all produced"; exit 1; }
 cp "$BOTW_WORK/container/S2Arm.app/s2a_catalogue.json" "$D/" 2>/dev/null || true
 cp pack/app.entitlements "$D/" 2>/dev/null || true
-[ -f "$BOTW_WORK/ship/game.img" ] && cp "$BOTW_WORK/ship/game.img" "$D/" || echo "insurance img missing (non-fatal)"
+# BOTW run 47059944082 lesson: copying the 17G img into deliver/ (a second
+# whole copy next to ship/'s) filled the disk; the split then died ENOSPC
+# before anything uploaded. Never hold a second whole copy — the split
+# below reads ship/game.img directly and writes only parts into deliver/.
+[ -f "$BOTW_WORK/ship/game.img" ] || echo "insurance img missing (non-fatal)"
 cp "$BOTW_WORK/img-convert.log" "$BOTW_WORK/img-export.log" "$BOTW_WORK/img-ls.txt" "$D/logs/" 2>/dev/null || true
 cp "$BOTW_WORK/events.jsonl" "$D/logs/" 2>/dev/null || true
 cp "$BOTW_WORK/pack-console.log" "$D/logs/" 2>/dev/null || true
@@ -475,9 +479,18 @@ done
   df -h / || true
 } | tee "$D/RESULT.txt"
 (cd "$D" && zip -qr logs.zip logs && rm -rf logs)
-# Split the insurance .img into <=1800 MiB parts (release cap 2 GB).
-if [ -f "$D/game.img" ]; then
-  (cd "$D" && split -b 1800m game.img game.img.part- && rm game.img)
+# Split the exported .img into <=1800 MiB parts (release cap 2 GB),
+# reading ship/game.img and writing parts into deliver/ (no whole copy).
+# Free the big intermediates first (run 47059944082 died here, disk 100%):
+# the pack inputs and merged roots are multi-GB, their small caps/log
+# files were already copied into $D/logs above, and nothing below reads
+# them again. The inputs stay staged in the relay; runner copies are
+# disposable.
+rm -rf "$BOTW_WORK/game" "$BOTW_WORK/out/roots" 2>/dev/null || true
+rm -rf "$BOTW_WORK/out"/*资源包* 2>/dev/null || true
+df -h / || true
+if [ -f "$BOTW_WORK/ship/game.img" ]; then
+  (cd "$D" && split -b 1800m "$BOTW_WORK/ship/game.img" game.img.part-)
 fi
 ls -la "$D"
 # Get or create the output release, clearing any previous assets.
