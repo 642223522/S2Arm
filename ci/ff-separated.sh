@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
-# FF Resonance SEPARATED pack on a GitHub-hosted xcode-27 runner
-# (public fork => Actions is free; user rule: never generate a charge).
-# Generated from codemagic.yaml (branch codemagic-container); steps run
-# in subshells with the same fatal/tolerant semantics as the Codemagic
-# steps (ignore_failure). Two GitHub-only divergences, hand-edited
-# 2026-11-27 after run 45961182144 died of runner ENOSPC: a leading
-# "Free disk space" step, and the insurance IMG convert skipped
-# (the verified game.img is already delivered; see the step itself).
-# Products: S2Arm-shell.ipa (shell-only) + 0100B8A026F14000.s2arm,
-# uploaded to the private relay release ff-resonance-container-out.
+# BOTW (01007EF00011E000, v1.8.2 build DE0B6AC4...) SEPARATED pack on a
+# GitHub-hosted xcode-27 runner (public fork => Actions is free; user
+# rule: never generate a charge). Adapted from ci/botw-separated.sh (the
+# proven FF Resonance separated pipeline, itself generated from
+# codemagic.yaml) with these game-specific changes:
+# - inputs come from relay release "botw": base.nsp parts + update.nsz
+#   (v1.8.2, NSZ accepted by oneclick) + dlc1/dlc2.nsp + keys + the
+#   Gamerjin DE0B6AC4 cheat file, staged into S2A_CHEATS_DIRS so the
+#   code-type entries are compiled into the package at pack time
+#   (pack/cpatch.py scan_cheats) and the full text ships to the phone.
+# - the IMG convert step RUNS (BOTW has no delivered game.img yet):
+#   img.py convert + export, magic-checked, split into <=1800 MiB
+#   parts in the output release "botw-container-out".
+# Products: S2Arm-shell.ipa (shell-only) + 01007EF00011E000.s2arm +
+# game.img parts, uploaded to the private relay release
+# botw-container-out.
 if [ -z "${S2A_BASH5:-}" ] && [ -x /opt/homebrew/bin/bash ]; then
   S2A_BASH5=1 exec /opt/homebrew/bin/bash "$0" "$@"
 fi
-export FF_WORK="${RUNNER_TEMP:-$HOME}/ff-work"
-mkdir -p "$FF_WORK"
+export BOTW_WORK="${RUNNER_TEMP:-$HOME}/botw-work"
+mkdir -p "$BOTW_WORK"
 PACK_RC=0
 cd "$(dirname "$0")/.."
-echo "repo: $(pwd)  FF_WORK: $FF_WORK"
+echo "repo: $(pwd)  BOTW_WORK: $BOTW_WORK"
 df -h / || true
 
 echo "===== STEP: Free disk space (GitHub runner only) ====="
@@ -75,13 +81,13 @@ STEP_RC=$?
 echo "===== STEP: Download game + keys from relay repo ====="
 (
 set -eux
-FF_WORK="$FF_WORK"
-mkdir -p "$FF_WORK/game" "$FF_WORK/keys" "$FF_WORK/dl"
+BOTW_WORK="$BOTW_WORK"
+mkdir -p "$BOTW_WORK/game" "$BOTW_WORK/keys" "$BOTW_WORK/dl"
 curl -s -H "Authorization: Bearer $RELAY_TOKEN" \
   -H "Accept: application/vnd.github+json" \
-  https://api.github.com/repos/642223522/game-relay/releases/tags/ff-resonance \
-  -o "$FF_WORK/release.json"
-python3 - "$FF_WORK" <<'PYEOF'
+  https://api.github.com/repos/642223522/game-relay/releases/tags/botw \
+  -o "$BOTW_WORK/release.json"
+python3 - "$BOTW_WORK" <<'PYEOF'
 import json, sys
 ff = sys.argv[1]
 d = json.load(open(f'{ff}/release.json'))
@@ -94,15 +100,18 @@ while read -r aid aname; do
   curl -L --retry 3 -H "Authorization: Bearer $RELAY_TOKEN" \
     -H "Accept: application/octet-stream" \
     "https://api.github.com/repos/642223522/game-relay/releases/assets/$aid" \
-    -o "$FF_WORK/dl/$aname"
-done < "$FF_WORK/assets.txt"
-cat "$FF_WORK/dl/base.nsp.part-"* > "$FF_WORK/game/base.nsp"
-rm -f "$FF_WORK/dl/base.nsp.part-"*
-mv "$FF_WORK/dl/update.nsp" "$FF_WORK/dl/dlc1.nsp" "$FF_WORK/dl/dlc2.nsp" "$FF_WORK/dl/dlc3.nsp" "$FF_WORK/game/"
-cp "$FF_WORK/dl/prod.keys" "$FF_WORK/keys/prod.keys"
-cp "$FF_WORK/dl/title.keys" "$FF_WORK/keys/title.keys" 2>/dev/null || true
-rm -rf "$FF_WORK/dl" "$FF_WORK/release.json" "$FF_WORK/assets.txt"
-ls -la "$FF_WORK/game" "$FF_WORK/keys"
+    -o "$BOTW_WORK/dl/$aname"
+done < "$BOTW_WORK/assets.txt"
+cat "$BOTW_WORK/dl/base.nsp.part-"* > "$BOTW_WORK/game/base.nsp"
+rm -f "$BOTW_WORK/dl/base.nsp.part-"*
+mv "$BOTW_WORK/dl/update.nsz" "$BOTW_WORK/dl/dlc1.nsp" "$BOTW_WORK/dl/dlc2.nsp" "$BOTW_WORK/game/"
+mkdir -p "$BOTW_WORK/cheats"
+mv "$BOTW_WORK/dl/DE0B6AC4EFC1DDA7.txt" "$BOTW_WORK/cheats/"
+ls -la "$BOTW_WORK/cheats"
+cp "$BOTW_WORK/dl/prod.keys" "$BOTW_WORK/keys/prod.keys"
+cp "$BOTW_WORK/dl/title.keys" "$BOTW_WORK/keys/title.keys" 2>/dev/null || true
+rm -rf "$BOTW_WORK/dl" "$BOTW_WORK/release.json" "$BOTW_WORK/assets.txt"
+ls -la "$BOTW_WORK/game" "$BOTW_WORK/keys"
 df -h /
 )
 STEP_RC=$?
@@ -111,23 +120,23 @@ STEP_RC=$?
 echo "===== STEP: Python venv with the pack's pinned requirements ====="
 (
 set -eux
-FF_WORK="$FF_WORK"
-python3 -m venv "$FF_WORK/venv"
-"$FF_WORK/venv/bin/python" -m pip install --upgrade pip
-"$FF_WORK/venv/bin/python" -m pip install \
+BOTW_WORK="$BOTW_WORK"
+python3 -m venv "$BOTW_WORK/venv"
+"$BOTW_WORK/venv/bin/python" -m pip install --upgrade pip
+"$BOTW_WORK/venv/bin/python" -m pip install \
   -r launchers/macos/requirements-runtime.txt \
   -r pack/fonts/requirements.txt
-"$FF_WORK/venv/bin/python" -c "import capstone, lz4, numpy, PIL, fontTools; print('venv imports ok')"
+"$BOTW_WORK/venv/bin/python" -c "import capstone, lz4, numpy, PIL, fontTools; print('venv imports ok')"
 )
 STEP_RC=$?
 [ "$STEP_RC" = 0 ] || { echo "STEP FAILED rc=$STEP_RC: Python venv with the pack's pinned requirements"; exit "$STEP_RC"; }
 
 echo "===== STEP: Repo prep steps (same as ci.yml / stage-0 probe, venv python) ====="
 (
-FF_WORK="$FF_WORK"
-PY="$FF_WORK/venv/bin/python"
+BOTW_WORK="$BOTW_WORK"
+PY="$BOTW_WORK/venv/bin/python"
 "$PY" runtime/rewriter/prepare_deps.py build/rewriter-deps || echo "prep rewriter deps failed"
-"$PY" pack/fonts/make_open_fonts.py "$FF_WORK/openfonts" || echo "prep open fonts failed"
+"$PY" pack/fonts/make_open_fonts.py "$BOTW_WORK/openfonts" || echo "prep open fonts failed"
 bash services/systemdata/make_tzdata.sh --prepare-sources || echo "prep tzdata failed"
 bash compat/fetch_base.sh || echo "prep compat base failed"
 )
@@ -153,9 +162,9 @@ STEP_RC=$?
 
 echo "===== STEP: Pre-flight translation-chain tool check (diagnostic) ====="
 (
-FF_WORK="$FF_WORK"
+BOTW_WORK="$BOTW_WORK"
 echo "spirv-cross identity path: $(which spirv-cross)"
-"$FF_WORK/venv/bin/python" translator/dmsh_chain.py --check-tools || echo "check-tools FAILED (see [RED] lines above)"
+"$BOTW_WORK/venv/bin/python" translator/dmsh_chain.py --check-tools || echo "check-tools FAILED (see [RED] lines above)"
 echo "pre-flight done"
 )
 STEP_RC=$?
@@ -164,7 +173,7 @@ STEP_RC=$?
 echo "===== STEP: Install .NET 10 SDK + Metal components (pack prerequisites) ====="
 (
 set -e
-VENV_PY="$FF_WORK/venv/bin/python"
+VENV_PY="$BOTW_WORK/venv/bin/python"
 "$VENV_PY" pack/jobs/applenv.py --install dotnet
 ls "$HOME/.dotnet/sdk"
 "$VENV_PY" pack/jobs/applenv.py --install metal
@@ -179,8 +188,8 @@ STEP_RC=$?
 echo "===== STEP: Pack (unsigned oneclick; same env as the proven 2026-11-17 build) ====="
 (
 set +e
-FF_WORK="$FF_WORK"
-export S2A_PYTHON="$FF_WORK/venv/bin/python"
+BOTW_WORK="$BOTW_WORK"
+export S2A_PYTHON="$BOTW_WORK/venv/bin/python"
 # Runner-class memory gate bypass (documented emergency switch in
 # tools/mem_admit.sh); measured dsh peaks top out at 5.2 GB.
 export S2A_MEM_ADMIT='0'
@@ -188,12 +197,16 @@ export S2A_ALL_CAPS='1'
 # Keep the widen auto-table closed loop OFF: it needs the
 # maintainers' out-of-repo vision-model keys, absent on a runner.
 export S2A_WIDEN_AUTO_RUN='0'
-mkdir -p "$FF_WORK/out"
-bash pack/oneclick/oneclick.sh "$FF_WORK/game" \
-  --keys "$FF_WORK/keys/prod.keys" \
+# BOTW: bake the Gamerjin DE0B6AC4 code-type cheats into the package
+# (cpatch scan_cheats); the full text also ships to the phone.
+export S2A_CHEATS_DIRS="$BOTW_WORK/cheats"
+ls -la "$BOTW_WORK/cheats"
+mkdir -p "$BOTW_WORK/out"
+bash pack/oneclick/oneclick.sh "$BOTW_WORK/game" \
+  --keys "$BOTW_WORK/keys/prod.keys" \
   --target ios --sign none \
-  --out "$FF_WORK/out" \
-  --events "$FF_WORK/events.jsonl" 2>&1 | tee "$FF_WORK/pack-console.log"
+  --out "$BOTW_WORK/out" \
+  --events "$BOTW_WORK/events.jsonl" 2>&1 | tee "$BOTW_WORK/pack-console.log"
 RC=${PIPESTATUS[0]}
 echo "oneclick exit code: $RC"
 df -h / || true
@@ -206,16 +219,16 @@ echo "===== STEP: Assemble separated products (shell-only IPA + .s2arm program p
 (
 set -eux
 set -o pipefail
-FF_WORK="$FF_WORK"
-PY="$FF_WORK/venv/bin/python"
+BOTW_WORK="$BOTW_WORK"
+PY="$BOTW_WORK/venv/bin/python"
 # The ship_ext product root is the versioned <name>@pkg-<commit9>
 # root (top-level main.npdm), NOT the oneclick seed root
 # <name>@oc-<hash> (unpack.tsv, exefs/main.npdm) that img.py uses.
 # Build #1 died on exactly this mix-up; the pack itself was fine.
 C=$(git rev-parse HEAD | cut -c1-9)
-ROOT=$(ls -d "$FF_WORK/out/roots"/*@pkg-"$C" 2>/dev/null | head -1)
-[ -n "$ROOT" ] || ROOT=$(dirname "$(find "$FF_WORK/out/roots" -maxdepth 2 -name main.npdm 2>/dev/null | head -1)")
-[ -n "$ROOT" ] && [ -f "$ROOT/main.npdm" ] || { echo "pkg product root (top-level main.npdm) not found:"; find "$FF_WORK/out/roots" -maxdepth 3 | head -40; exit 1; }
+ROOT=$(ls -d "$BOTW_WORK/out/roots"/*@pkg-"$C" 2>/dev/null | head -1)
+[ -n "$ROOT" ] || ROOT=$(dirname "$(find "$BOTW_WORK/out/roots" -maxdepth 2 -name main.npdm 2>/dev/null | head -1)")
+[ -n "$ROOT" ] && [ -f "$ROOT/main.npdm" ] || { echo "pkg product root (top-level main.npdm) not found:"; find "$BOTW_WORK/out/roots" -maxdepth 3 | head -40; exit 1; }
 echo "product root: $ROOT"
 # The oneclick run built the game-independent prebuilt shell into
 # the shell cache (pack/ipa.sh step 1). Find it: a dir holding
@@ -225,12 +238,12 @@ while IFS= read -r mf; do
   d=$(dirname "$mf")
   if [ -d "$d/root" ]; then SHELL_DIR="$d"; break; fi
 done <<EOF
-$(find "$HOME/.s2arm" "$FF_WORK/out" -type f -name manifest.json -path '*shell*' 2>/dev/null)
+$(find "$HOME/.s2arm" "$BOTW_WORK/out" -type f -name manifest.json -path '*shell*' 2>/dev/null)
 EOF
-[ -n "$SHELL_DIR" ] || { echo "FATAL: prebuilt shell not found"; find "$HOME/.s2arm" "$FF_WORK/out" -maxdepth 7 -type d 2>/dev/null | head -40; exit 1; }
+[ -n "$SHELL_DIR" ] || { echo "FATAL: prebuilt shell not found"; find "$HOME/.s2arm" "$BOTW_WORK/out" -maxdepth 7 -type d 2>/dev/null | head -40; exit 1; }
 echo "shell dir: $SHELL_DIR"
 cat "$SHELL_DIR/manifest.json" | head -c 600; echo
-mkdir -p "$FF_WORK/container"
+mkdir -p "$BOTW_WORK/container"
 # 1) Shell-only container IPA (0.6.0 通用壳: no game baked in).
 "$PY" pack/ship_ext.py container \
   --shell-only \
@@ -240,9 +253,9 @@ mkdir -p "$FF_WORK/container"
   --display-name S2Arm \
   --host-abi 1 \
   --sign none \
-  --out "$FF_WORK/container/S2Arm.app" 2>&1 | tee -a "$FF_WORK/container.log"
-"$PY" pack/app_bundle.py write_ipa "$FF_WORK/container/S2Arm.app" "$FF_WORK/container/S2Arm-shell.ipa" 2>&1 | tee -a "$FF_WORK/container.log"
-"$PY" - "$FF_WORK/container/S2Arm-shell.ipa" <<'PYEOF'
+  --out "$BOTW_WORK/container/S2Arm.app" 2>&1 | tee -a "$BOTW_WORK/container.log"
+"$PY" pack/app_bundle.py write_ipa "$BOTW_WORK/container/S2Arm.app" "$BOTW_WORK/container/S2Arm-shell.ipa" 2>&1 | tee -a "$BOTW_WORK/container.log"
+"$PY" - "$BOTW_WORK/container/S2Arm-shell.ipa" <<'PYEOF'
 import sys, zipfile, json
 z = zipfile.ZipFile(sys.argv[1])
 names = z.namelist()
@@ -267,12 +280,12 @@ PYEOF
 "$PY" pack/ship_ext.py program \
   --shell "$SHELL_DIR" \
   --root "$ROOT" \
-  --out "$FF_WORK/program-pkg" 2>&1 | tee "$FF_WORK/program.json"
-"$PY" - "$FF_WORK/program-pkg" "$FF_WORK/container" <<'PYEOF'
+  --out "$BOTW_WORK/program-pkg" 2>&1 | tee "$BOTW_WORK/program.json"
+"$PY" - "$BOTW_WORK/program-pkg" "$BOTW_WORK/container" <<'PYEOF'
 import hashlib, io, json, os, re, subprocess, sys, tarfile
 from pathlib import Path
 pkg, outdir = Path(sys.argv[1]), Path(sys.argv[2])
-info = json.loads(Path((Path(os.environ['FF_WORK']) / 'program.json')).read_text(encoding='utf-8').strip().splitlines()[-1])
+info = json.loads(Path((Path(os.environ['BOTW_WORK']) / 'program.json')).read_text(encoding='utf-8').strip().splitlines()[-1])
 gid = info['gid'].upper()
 image = pkg / f'S2AImages-{gid}.dylib'
 assert image.is_file(), image
@@ -367,33 +380,45 @@ assert f'program/S2AImages-{gid}.dylib' in names
 assert 'program/catalogue.json' in names
 print('s2arm OK:', dest, dest.stat().st_size, 'bytes; head:', json.dumps(head, ensure_ascii=False))
 PYEOF
-ls -la "$FF_WORK/container"
+ls -la "$BOTW_WORK/container"
 df -h /
 )
 STEP_RC=$?
 [ "$STEP_RC" = 0 ] || echo "STEP TOLERATED-FAIL rc=$STEP_RC: Assemble separated products (shell-only IPA + .s2arm program package)"
 
-echo "===== STEP: Convert pack to IMG (insurance copy for the relay) ====="
+echo "===== STEP: Convert pack to IMG (BOTW data pack for the relay) ====="
 (
-set -ux
-# SKIPPED on the GitHub route (2026-11-27): the verified FF game.img
-# (13,519,019,178 B, MD5 4ea9245c...) was already delivered to the
-# user's Drive on 2026-11-26 and the new pack/img.py reads it
-# cleanly, so the insurance copy buys nothing here — while its
-# convert+export costs ~27 Gi the GitHub runner does not have
-# (run 45961182144 died of ENOSPC in the Pack step itself).
-# The Codemagic pipeline keeps its insurance convert.
-echo "insurance IMG convert skipped on GitHub route (verified game.img already delivered 2026-11-26)"
-df -h /
+set -eux
+set -o pipefail
+BOTW_WORK="$BOTW_WORK"
+PY="$BOTW_WORK/venv/bin/python"
+# The oc seed root holds the standard image romfs.std (0.6.0) or a
+# loose romfs/ directory in older roots; img.py convert handles both.
+ROOT=$(dirname "$(find "$BOTW_WORK/out/roots" -maxdepth 2 -name 'romfs.std' 2>/dev/null | head -1)")
+[ -n "$ROOT" ] || ROOT=$(dirname "$(find "$BOTW_WORK/out/roots" -maxdepth 2 -type d -name romfs 2>/dev/null | head -1)")
+[ -n "$ROOT" ] && { [ -d "$ROOT/romfs" ] || [ -f "$ROOT/romfs.std" ]; } || { echo "product root with romfs not found:"; find "$BOTW_WORK/out/roots" -maxdepth 3 | head -40; exit 1; }
+PACK=$(find "$BOTW_WORK/out" -maxdepth 1 -type d -name '*资源包' | head -1)
+[ -n "$PACK" ] || { echo "resource pack folder not found in out/"; ls "$BOTW_WORK/out"; exit 1; }
+echo "root: $ROOT"; echo "pack: $PACK"; df -h /
+"$PY" pack/img.py convert "$ROOT" "$PACK" --gid 01007EF00011E000 2>&1 | tee "$BOTW_WORK/img-convert.log"
+head -c 8 "$PACK/game.img"; echo " <- game.img magic (want S2AIMG01)"
+mkdir -p "$BOTW_WORK/ship"
+"$PY" pack/img.py export "$PACK" "$BOTW_WORK/ship/game.img" 2>&1 | tee "$BOTW_WORK/img-export.log"
+head -c 8 "$BOTW_WORK/ship/game.img"; echo " <- exported game.img magic (want S2AIMG01)"
+"$PY" pack/img.py ls "$BOTW_WORK/ship/game.img" > "$BOTW_WORK/img-ls.txt" 2>&1 || true
+echo "img entries: $(wc -l < "$BOTW_WORK/img-ls.txt")"
+# Reclaim the in-pack copy: the exported ship copy is the deliverable.
+rm -f "$PACK/game.img"
+du -sh "$BOTW_WORK/ship"/*; df -h /
 )
 STEP_RC=$?
-[ "$STEP_RC" = 0 ] || echo "STEP TOLERATED-FAIL rc=$STEP_RC: Convert pack to IMG (insurance copy for the relay)"
+[ "$STEP_RC" = 0 ] || echo "STEP TOLERATED-FAIL rc=$STEP_RC: Convert pack to IMG (BOTW data pack for the relay)"
 
 echo "===== STEP: Collect deliverables and upload to relay ====="
 (
 set -eux
-FF_WORK="$FF_WORK"
-D="$FF_WORK/deliver"
+BOTW_WORK="$BOTW_WORK"
+D="$BOTW_WORK/deliver"
 mkdir -p "$D/logs"
 # Diagnostic copies must NEVER kill the step (build #4 lesson),
 # and a failed assembly must not waste the whole pack (container
@@ -401,39 +426,41 @@ mkdir -p "$D/logs"
 # products if present, else the standalone IPA + insurance img —
 # and let RESULT.txt say plainly which case it is. Fatal only
 # when no IPA at all was produced.
-if [ -f "$FF_WORK/container/S2Arm-shell.ipa" ]; then
-  cp "$FF_WORK/container/S2Arm-shell.ipa" "$D/"
+if [ -f "$BOTW_WORK/container/S2Arm-shell.ipa" ]; then
+  cp "$BOTW_WORK/container/S2Arm-shell.ipa" "$D/"
   echo "shell IPA: OK"
 else
   echo "WARNING: shell IPA missing; uploading fallback products for diagnosis"
 fi
-cp "$FF_WORK/container/"*.s2arm "$D/" 2>/dev/null || echo "WARNING: .s2arm package missing"
-cp "$FF_WORK/container/program-catalogue.json" "$D/" 2>/dev/null || true
-find "$FF_WORK/out" -maxdepth 1 -name '*.ipa' -exec cp {} "$D/" \; 2>/dev/null || true
+cp "$BOTW_WORK/container/"*.s2arm "$D/" 2>/dev/null || echo "WARNING: .s2arm package missing"
+cp "$BOTW_WORK/container/program-catalogue.json" "$D/" 2>/dev/null || true
+find "$BOTW_WORK/out" -maxdepth 1 -name '*.ipa' -exec cp {} "$D/" \; 2>/dev/null || true
 [ -n "$(ls "$D"/*.ipa 2>/dev/null)" ] || { echo "FATAL: no IPA at all produced"; exit 1; }
-cp "$FF_WORK/container/S2Arm.app/s2a_catalogue.json" "$D/" 2>/dev/null || true
+cp "$BOTW_WORK/container/S2Arm.app/s2a_catalogue.json" "$D/" 2>/dev/null || true
 cp pack/app.entitlements "$D/" 2>/dev/null || true
-[ -f "$FF_WORK/ship/game.img" ] && cp "$FF_WORK/ship/game.img" "$D/" || echo "insurance img missing (non-fatal)"
-cp "$FF_WORK/img-convert.log" "$FF_WORK/img-export.log" "$FF_WORK/img-ls.txt" "$D/logs/" 2>/dev/null || true
-cp "$FF_WORK/events.jsonl" "$D/logs/" 2>/dev/null || true
-cp "$FF_WORK/pack-console.log" "$D/logs/" 2>/dev/null || true
-cp "$FF_WORK/container.log" "$D/logs/" 2>/dev/null || true
-cp "$FF_WORK/program.json" "$D/logs/" 2>/dev/null || true
-cp -R "$FF_WORK/out/logs" "$D/logs/out" 2>/dev/null || true
-for r in "$FF_WORK/out/roots"/*@*; do
+[ -f "$BOTW_WORK/ship/game.img" ] && cp "$BOTW_WORK/ship/game.img" "$D/" || echo "insurance img missing (non-fatal)"
+cp "$BOTW_WORK/img-convert.log" "$BOTW_WORK/img-export.log" "$BOTW_WORK/img-ls.txt" "$D/logs/" 2>/dev/null || true
+cp "$BOTW_WORK/events.jsonl" "$D/logs/" 2>/dev/null || true
+cp "$BOTW_WORK/pack-console.log" "$D/logs/" 2>/dev/null || true
+cp "$BOTW_WORK/container.log" "$D/logs/" 2>/dev/null || true
+cp "$BOTW_WORK/program.json" "$D/logs/" 2>/dev/null || true
+cp -R "$BOTW_WORK/out/logs" "$D/logs/out" 2>/dev/null || true
+for r in "$BOTW_WORK/out/roots"/*@*; do
   [ -d "$r" ] || continue
   for f in s2a_caps.tsv s2a_caps.all.tsv widen_sites.tsv caps.log; do
     cp "$r/$f" "$D/logs/" 2>/dev/null || true
   done
 done
 {
-  echo "# FF Resonance SEPARATED pack result (Codemagic, new S2Arm)"
+  echo "# BOTW (01007EF00011E000, v1.8.2 DE0B6AC4) SEPARATED pack result (GitHub, S2Arm)"
   if [ -f "$D/S2Arm-shell.ipa" ]; then echo "SHELL IPA: PRESENT"; else echo "SHELL IPA: MISSING (assembly failed; see logs/container.log; fallback products uploaded)"; fi
   if compgen -G "$D/*.s2arm" > /dev/null; then echo "S2ARM PACKAGE: PRESENT"; else echo "S2ARM PACKAGE: MISSING (see logs/container.log)"; fi
   echo "- shell catalogue:"
   cat "$D/s2a_catalogue.json" 2>/dev/null || echo "catalogue not collected"
   echo "- program catalogue:"
   cat "$D/program-catalogue.json" 2>/dev/null || echo "program catalogue not collected"
+  echo "- cheats verdict (cpatch log):"
+  grep -h '金手指' "$D/logs/caps.log" 2>/dev/null || echo "no cheat lines in caps.log"
   echo "- widen verdict (shipped caps):"
   grep -h '^widen' "$D/logs/s2a_caps.all.tsv" 2>/dev/null || grep -h '^widen' "$D/logs/s2a_caps.tsv" 2>/dev/null || echo "caps not collected"
   echo "- deliverables:"
@@ -441,7 +468,7 @@ done
   echo "- sizes:"
   du -sh "$D"/* 2>/dev/null
   echo "- events (result lines):"
-  grep '"ev":"result"' "$FF_WORK/events.jsonl" 2>/dev/null || echo "no result event (pack did not finish)"
+  grep '"ev":"result"' "$BOTW_WORK/events.jsonl" 2>/dev/null || echo "no result event (pack did not finish)"
   echo "- disk:"
   df -h / || true
 } | tee "$D/RESULT.txt"
@@ -454,13 +481,13 @@ ls -la "$D"
 # Get or create the output release, clearing any previous assets.
 REL_ID=$(curl -s -H "Authorization: Bearer $RELAY_TOKEN" \
   -H "Accept: application/vnd.github+json" \
-  https://api.github.com/repos/642223522/game-relay/releases/tags/ff-resonance-container-out \
+  https://api.github.com/repos/642223522/game-relay/releases/tags/botw-container-out \
   | python3 -c "import sys, json; print(json.load(sys.stdin).get('id', ''))")
 if [ -z "$REL_ID" ]; then
   REL_ID=$(curl -s -X POST -H "Authorization: Bearer $RELAY_TOKEN" \
     -H "Accept: application/vnd.github+json" \
     https://api.github.com/repos/642223522/game-relay/releases \
-    -d '{"tag_name":"ff-resonance-container-out","name":"最终幻想：共鸣 分离式产物（S2Arm 新版 / Codemagic）","body":"S2Arm 新版分离式：S2Arm-shell.ipa（空容器，未签名）+ 0100B8A026F14000.s2arm（FF 共鸣程序包，手机上用 S2Arm 打开导入）+ game.img 分片（保险副本，1800 MiB/片，合并：cat game.img.part-* > game.img）+ s2a_catalogue.json / program-catalogue.json + app.entitlements + 日志。"}' \
+    -d '{"tag_name":"botw-container-out","name":"塞尔达传说 旷野之息 分离式产物（S2Arm / v1.8.2）","body":"S2Arm 分离式：S2Arm-shell.ipa（空容器，未签名）+ 01007EF00011E000.s2arm（旷野之息程序包，手机上导入；Gamerjin DE0B6AC4 改代码金手指已烤入）+ game.img 分片（数据包，1800 MiB/片，合并：cat game.img.part-* > game.img）+ s2a_catalogue.json / program-catalogue.json + app.entitlements + 日志。"}' \
     | python3 -c "import sys, json; print(json.load(sys.stdin)['id'])")
 else
   curl -s -H "Authorization: Bearer $RELAY_TOKEN" \
